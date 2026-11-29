@@ -2156,3 +2156,14 @@ stats and the review still skip all remakes: there is no gameplay in them.
 
 The ledger backfill still skips remakes. A bracket holding an uncounted
 remake and one real game would hand the real game's LP to the remake.
+
+## 2026-11-29 — The season record is Riot's counter
+
+The dashboard's "All" record read 390-386 while the ranked ring read
+390-389. Riot booked three remakes as losses (two traced: 18 Nov Ahri 3.3
+min, 25 Nov Garen 4.6 min; one before July can't be traced), and remakes
+are kept out of the tracked games.
+
+The Record tile on the "All" window now shows Riot's Solo/Duo + Flex
+win/loss, the one the client's ranked screen shows. The shorter windows
+still count tracked games; Riot gives no per-window counter.

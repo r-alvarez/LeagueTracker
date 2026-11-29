@@ -362,6 +362,17 @@ export default function Dashboard() {
 
   const o = stats?.overall
   const s = stats?.scope
+  // The season record is Riot's own counter - the one on the client's ranked
+  // screen. Riot books some remakes as losses, which tracked games can't see,
+  // so counting rows drifts from it. Shorter windows still count games.
+  const record = useMemo(() => {
+    if (!s) return null
+    const ranked = status?.ranks.filter(r => r.queue === 'Solo/Duo' || r.queue === 'Flex') ?? []
+    if (windowKey !== 'all' || ranked.length === 0) return { wins: s.wins, losses: s.losses, riot: false }
+    const wins = ranked.reduce((n, r) => n + r.wins, 0)
+    const losses = ranked.reduce((n, r) => n + r.losses, 0)
+    return { wins, losses, riot: true }
+  }, [s, status, windowKey])
   const windowLabel = useMemo(() => {
     const w = WINDOWS.find(x => x.key === windowKey)!
     if (w.key === 'all') return `all ${s?.games ?? ''} ranked games`.trim()
@@ -392,8 +403,8 @@ export default function Dashboard() {
             <div className="kpi-band">
               <div className="kpi">
                 <div className="label">Record</div>
-                <div className="value">{s.wins}-{s.losses}</div>
-                <div className="sub">{pct(s.winRate)} WR · {s.champions} champs</div>
+                <div className="value" title={record?.riot ? "Riot's season win/loss, as on the client's ranked screen" : undefined}>{record?.wins}-{record?.losses}</div>
+                <div className="sub">{pct(record && record.wins + record.losses > 0 ? record.wins / (record.wins + record.losses) : s.winRate)} WR · {s.champions} champs</div>
               </div>
               <div className="kpi">
                 <div className="label">KDA</div>
