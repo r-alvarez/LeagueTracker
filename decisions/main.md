@@ -2167,3 +2167,19 @@ are kept out of the tracked games.
 The Record tile on the "All" window now shows Riot's Solo/Duo + Flex
 win/loss, the one the client's ranked screen shows. The shorter windows
 still count tracked games; Riot gives no per-window counter.
+
+## 2026-11-29 — "All" became "Season", the current split
+
+Riot's win/loss counter is per split, so the record tile's span has to
+match it. The dashboard's last window is now "Season": games after the
+current split began. The split start is read off the LP snapshots - the
+counter dropping by half or more between two snapshots is a reset, and the
+last snapshot before the drop is the boundary (every game snapshots after
+itself). No reset seen means everything tracked is this split. The LP
+charts follow the same start. The report export still covers all games.
+
+18 Nov data fix (direct SQL): the 3.3 min Ahri remake EUW1_8050597598 was
+booked as a loss with LP mitigated (counter +1, LP 96 unchanged), so it
+now carries 0. The two losses after it shared 96 -> 53 (-43); split as
+Viktor EUW1_8050603196 -21 and Ahri EUW1_8050650143 -22. The split is an
+estimate (that night's losses were -20/-21); the total is exact.

@@ -838,6 +838,8 @@ export interface Stats {
     dateFrom: string | null
     dateTo: string | null
     champions: number
+    /** Set on the season window when a split reset was seen: games after it only. */
+    seasonStartUtc?: string | null
   }
   overall: {
     kda: number

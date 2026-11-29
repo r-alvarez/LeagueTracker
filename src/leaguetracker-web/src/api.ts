@@ -221,8 +221,9 @@ export const api = {
     if (!r.ok) throw new Error(`/api/live -> HTTP ${r.status}`)
     return r.json()
   },
-  stats: (opts: { days?: number; lastGames?: number }) => {
+  stats: (opts: { days?: number; lastGames?: number; season?: boolean }) => {
     const params = new URLSearchParams()
+    if (opts.season) params.set('season', 'true')
     if (opts.days) params.set('days', String(opts.days))
     if (opts.lastGames) params.set('lastGames', String(opts.lastGames))
     const qs = params.toString()

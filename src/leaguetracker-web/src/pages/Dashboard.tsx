@@ -23,7 +23,7 @@ const WINDOWS = [
   { key: '40g', label: '40', lastGames: 40 },
   { key: '50g', label: '50', lastGames: 50 },
   { key: '100g', label: '100', lastGames: 100 },
-  { key: 'all', label: 'All' },
+  { key: 'all', label: 'Season' },
 ] as const
 
 const signed = (v: number | null | undefined) => (v === null || v === undefined ? '—' : `${v > 0 ? '+' : ''}${v}`)
@@ -310,7 +310,7 @@ export default function Dashboard() {
   useEffect(() => {
     const w = WINDOWS.find(x => x.key === windowKey)!
     const load = () =>
-      api.stats({ days: 'days' in w ? w.days : undefined, lastGames: 'lastGames' in w ? w.lastGames : undefined })
+      api.stats({ days: 'days' in w ? w.days : undefined, lastGames: 'lastGames' in w ? w.lastGames : undefined, season: w.key === 'all' })
         .then(setStats).catch(console.error)
     load()
     const id = setInterval(load, 60_000)
@@ -343,28 +343,31 @@ export default function Dashboard() {
       return queueGames.filter(g => new Date(g.gameEndUtc).getTime() >= cutoff)
     }
     if ('lastGames' in w) return queueGames.slice(-w.lastGames)
-    return queueGames
-  }, [queueGames, windowKey])
+    const start = stats?.scope.seasonStartUtc
+    return start ? queueGames.filter(g => g.gameEndUtc > start) : queueGames
+  }, [queueGames, windowKey, stats?.scope.seasonStartUtc])
 
   const windowedLpPoints = useMemo(() => {
     const w = WINDOWS.find(x => x.key === windowKey)!
+    const seasonStart = stats?.scope.seasonStartUtc
     const cutoff = 'days' in w
       ? Date.now() - w.days * 86_400_000
       : 'lastGames' in w && windowedLpGames.length > 0
         ? new Date(windowedLpGames[0].gameEndUtc).getTime()
-        : null
+        : seasonStart ? new Date(seasonStart).getTime() : null
     if (cutoff === null) return lpPoints
     // Keep the last snapshot before the cutoff: the line enters the window at
     // its pre-window rank, so the first game's movement stays visible.
     const idx = lpPoints.findIndex(p => new Date(p.timestampUtc).getTime() >= cutoff)
     return idx === -1 ? lpPoints.slice(-1) : lpPoints.slice(Math.max(0, idx - 1))
-  }, [lpPoints, windowedLpGames, windowKey])
+  }, [lpPoints, windowedLpGames, windowKey, stats?.scope.seasonStartUtc])
 
   const o = stats?.overall
   const s = stats?.scope
   // The season record is Riot's own counter - the one on the client's ranked
   // screen. Riot books some remakes as losses, which tracked games can't see,
   // so counting rows drifts from it. Shorter windows still count games.
+  // Riot's counter is per split, the same span the Season window covers.
   const record = useMemo(() => {
     if (!s) return null
     const ranked = status?.ranks.filter(r => r.queue === 'Solo/Duo' || r.queue === 'Flex') ?? []
@@ -375,7 +378,7 @@ export default function Dashboard() {
   }, [s, status, windowKey])
   const windowLabel = useMemo(() => {
     const w = WINDOWS.find(x => x.key === windowKey)!
-    if (w.key === 'all') return `all ${s?.games ?? ''} ranked games`.trim()
+    if (w.key === 'all') return s ? `this season's ${s.games} ranked games` : "this season's ranked games"
     if ('days' in w) return `the last ${w.days} days (${s?.games ?? 0} games)`
     return `your last ${w.lastGames} ranked games`
   }, [windowKey, s?.games])

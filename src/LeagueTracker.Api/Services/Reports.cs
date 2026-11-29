@@ -274,11 +274,39 @@ public static class Reports
         };
     }
 
-    /// The dashboard aggregate: coach-style season stats over a window of recent
-    /// ranked games (lastGames takes precedence over days; both null = all).
-    /// Definitions follow the League Coach engine so numbers match like-for-like.
-    public static async Task<object> StatsAsync(LeagueDbContext db, int? days, int? lastGames, bool hideLp, CancellationToken ct)
+    /// When the current ranked split began, read off Riot's win/loss counter:
+    /// a split reset shows as the counter dropping between two snapshots. Every
+    /// game snapshots after itself, so the last snapshot before the drop comes
+    /// after the old split's last game and is the boundary. Null = no reset seen,
+    /// i.e. everything tracked is this split. 0-0 rows (rank backfill without a
+    /// counter) are skipped; a drop must be at least half so a glitch can't cut it.
+    public static async Task<DateTime?> SeasonStartAsync(LeagueDbContext db, CancellationToken ct)
     {
+        var rows = await db.LpSnapshots.AsNoTracking()
+            .Where(s => s.Wins + s.Losses > 0)
+            .OrderBy(s => s.TimestampUtc)
+            .Select(s => new { s.Queue, s.TimestampUtc, Total = s.Wins + s.Losses })
+            .ToListAsync(ct);
+        DateTime? start = null;
+        foreach (var queue in rows.GroupBy(r => r.Queue))
+        {
+            var prev = queue.First();
+            foreach (var row in queue.Skip(1))
+            {
+                if (row.Total * 2 <= prev.Total && (start is null || prev.TimestampUtc > start)) start = prev.TimestampUtc;
+                prev = row;
+            }
+        }
+        return start;
+    }
+
+    /// The dashboard aggregate: coach-style season stats over a window of recent
+    /// ranked games (lastGames takes precedence over days; both null = all, or
+    /// the current split when season is set).
+    /// Definitions follow the League Coach engine so numbers match like-for-like.
+    public static async Task<object> StatsAsync(LeagueDbContext db, int? days, int? lastGames, bool hideLp, CancellationToken ct, bool season = false)
+    {
+        var seasonStart = season && lastGames is not > 0 && days is not > 0 ? await SeasonStartAsync(db, ct) : null;
         // Remakes (<5 min) carry no LP and no signal - they don't count as games here.
         var query = db.Matches.AsNoTracking()
             .Where(m => m.IsRanked && m.DurationSec >= 300)
@@ -292,6 +320,10 @@ public static class Reports
         {
             var cutoff = DateTime.UtcNow.AddDays(-days.Value);
             matches = await query.Where(m => m.GameEndUtc >= cutoff).Include(m => m.DeathEvents).ToListAsync(ct);
+        }
+        else if (seasonStart is { } start)
+        {
+            matches = await query.Where(m => m.GameEndUtc > start).Include(m => m.DeathEvents).ToListAsync(ct);
         }
         else
         {
@@ -519,6 +551,7 @@ public static class Reports
                 DateFrom = chrono is { Count: > 0 } ? chrono[0].GameCreationUtc.ToString("yyyy-MM-dd") : null,
                 DateTo = chrono is { Count: > 0 } ? chrono[^1].GameCreationUtc.ToString("yyyy-MM-dd") : null,
                 Champions = matches.Select(m => m.Champion).Distinct().Count(),
+                SeasonStartUtc = seasonStart,
             },
             Overall = overall,
             WinrateByLaneState = new { Ahead = Bucket(ahead), Even = Bucket(even), Behind = Bucket(behind), At15 = at15, Trajectory = laneTrajectory },

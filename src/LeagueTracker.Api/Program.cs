@@ -1401,8 +1401,8 @@ read.MapGet("/reviews", async (string ids, ReviewService svc, CancellationToken 
 
 // The dashboard aggregate: coach-style stats over recent ranked games.
 // lastGames takes precedence over days; neither = whole history.
-read.MapGet("/stats", async (AccountContext acct, LeagueDbContext db, int? days, int? lastGames, CancellationToken ct) =>
-    Results.Ok(await Reports.StatsAsync(db, days, lastGames, acct.Current.HideLp, ct)));
+read.MapGet("/stats", async (AccountContext acct, LeagueDbContext db, int? days, int? lastGames, bool season = false, CancellationToken ct = default) =>
+    Results.Ok(await Reports.StatsAsync(db, days, lastGames, acct.Current.HideLp, ct, season)));
 owner.MapPost("/ranks/backfill", (AccountScopes scopes, AccountContext acct, JobStatusService jobs, int days = 7) =>
 {
     if (!jobs.TryStart("rank-backfill")) return Results.Conflict(jobs.Snapshot());
