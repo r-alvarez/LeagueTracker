@@ -13,6 +13,9 @@ interface Props {
 const UNKNOWN_STUB = 4
 /// How many most-recent playing days to show.
 const DAYS = 21
+/// Beyond this many games the tooltip splits its list into two columns so a
+/// long session stays fully visible (a hover tooltip can't be scrolled).
+const SINGLE_COLUMN_MAX = 10
 
 type Source = 'games' | 'snapshots' | 'partial' | 'unknown'
 
@@ -45,15 +48,17 @@ function DayTooltip({ active, payload }: TooltipProps) {
       </div>
       <div className="l">
         {d.label}
-        {d.games.slice(0, 8).map(g => (
-          <span key={g.id}>
-            <br />
-            {g.champion} · {g.win ? 'W' : 'L'} {g.lpChange !== null ? `${g.lpChange > 0 ? '+' : ''}${g.lpChange}` : '?'}
-          </span>
-        ))}
-        {d.games.length > 8 && <><br />… {d.games.length - 8} more</>}
-        {d.source === 'snapshots' && <><br />day total from rank snapshots — per-game split unknown</>}
-        {d.source === 'partial' && <><br />{d.unknown} game{d.unknown > 1 ? 's' : ''} without captured LP not counted</>}
+        {d.games.length > 0 && (
+          <div className={`day-games${d.games.length > SINGLE_COLUMN_MAX ? ' cols' : ''}`}>
+            {d.games.map(g => (
+              <div key={g.id}>
+                {g.champion} · {g.win ? 'W' : 'L'} {g.lpChange !== null ? `${g.lpChange > 0 ? '+' : ''}${g.lpChange}` : '?'}
+              </div>
+            ))}
+          </div>
+        )}
+        {d.source === 'snapshots' && <div>day total from rank snapshots — per-game split unknown</div>}
+        {d.source === 'partial' && <div>{d.unknown} game{d.unknown > 1 ? 's' : ''} without captured LP not counted</div>}
       </div>
     </div>
   )
@@ -140,7 +145,7 @@ export default function LpPerGameBars({ games, points = [] }: Props) {
             width={36}
             tickFormatter={(v: number) => `${v > 0 ? '+' : ''}${v}`}
           />
-          <Tooltip content={<DayTooltip />} cursor={{ fill: 'color-mix(in srgb, var(--ink) 5%, transparent)' }} />
+          <Tooltip content={<DayTooltip />} allowEscapeViewBox={{ y: true }} wrapperStyle={{ zIndex: 20 }} cursor={{ fill: 'color-mix(in srgb, var(--ink) 5%, transparent)' }} />
           <ReferenceLine y={0} stroke="var(--baseline)" strokeWidth={1} />
           <Bar dataKey="bar" maxBarSize={22} isAnimationActive={false}>
             {data.map(d => (

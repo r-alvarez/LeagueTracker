@@ -560,6 +560,9 @@ details.explore > summary:hover { color: var(--ink); }
 }
 .viz-tooltip .v { font-weight: 700; font-size: 14px; }
 .viz-tooltip .l { color: var(--ink-2); }
+/* LP-per-day game list: every game, two columns once a session runs long. */
+.viz-tooltip .day-games.cols { column-count: 2; column-gap: 18px; }
+.viz-tooltip .day-games > div { break-inside: avoid; white-space: nowrap; }
 
 /* Chart verdict: the trend stated in words above the plot - the chart shows
    the shape, this line says what to make of it. Only the verb is tinted. */
