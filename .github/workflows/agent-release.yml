@@ -160,8 +160,27 @@ jobs:
       - name: Fetch ffmpeg ${{ env.FFMPEG_VERSION }}
         shell: pwsh
         run: |
-          $url = "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-$env:FFMPEG_VERSION-full_build.7z"
-          Invoke-WebRequest $url -OutFile ffmpeg.7z
+          # gyan.dev 503s under load; GyanD/codexffmpeg is the same author's GitHub
+          # mirror of identical builds. The pinned checksum below guards either source.
+          $file = "ffmpeg-$env:FFMPEG_VERSION-full_build.7z"
+          $urls = @(
+            "https://www.gyan.dev/ffmpeg/builds/packages/$file",
+            "https://github.com/GyanD/codexffmpeg/releases/download/$env:FFMPEG_VERSION/$file"
+          )
+          $ok = $false
+          foreach ($round in 1..3) {
+            foreach ($url in $urls) {
+              try {
+                Invoke-WebRequest $url -OutFile ffmpeg.7z
+                $ok = $true; break
+              } catch {
+                Write-Warning "ffmpeg download from $url failed (round $round): $($_.Exception.Message)"
+              }
+            }
+            if ($ok) { break }
+            Start-Sleep -Seconds (20 * $round)
+          }
+          if (-not $ok) { throw "ffmpeg $env:FFMPEG_VERSION could not be downloaded from any source" }
           $actual = (Get-FileHash ffmpeg.7z -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($actual -ne $env:FFMPEG_SHA256) { throw "ffmpeg checksum mismatch: expected $env:FFMPEG_SHA256, got $actual" }
           7z x ffmpeg.7z -offmpeg-dist | Out-Null
