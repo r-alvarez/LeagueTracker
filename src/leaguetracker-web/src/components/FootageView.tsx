@@ -5,7 +5,8 @@ import { api } from '../api'
 import { reviewHost } from '../reviewHost'
 import { clock } from './TimeLink'
 import { clockMapper } from '../vodClock'
-import type { FullGameStatus, MapMoment, VodStatus } from '../types'
+import { useHighlights } from './useHighlights'
+import type { FullGameStatus, MapMoment, ReelMoment, VodStatus } from '../types'
 
 const youtubeId = (url: string) => /(?:youtu\.be\/|[?&]v=|shorts\/)([A-Za-z0-9_-]{11})/.exec(url)?.[1] ?? null
 
@@ -50,7 +51,7 @@ function ApmTooltip({ active, payload }: ApmTooltipProps) {
 // The game as it was played: the recording, a hand-linked YouTube upload,
 // or the replay render, seeking to whatever moment the stage has selected
 // through the recording's clock map. The APM line rides under it.
-export default function FootageView({ matchId, vod, onVodChange, fullGame, onFullGameChange, canManage, moment, moments, durationSec, seekKey, active, onJump }: {
+export default function FootageView({ matchId, vod, onVodChange, fullGame, onFullGameChange, canManage, moment, moments, durationSec, seekKey, active, onJump, replayHighlights }: {
   matchId: string
   vod: VodStatus | null
   onVodChange: (v: VodStatus) => void
@@ -63,12 +64,19 @@ export default function FootageView({ matchId, vod, onVodChange, fullGame, onFul
   seekKey: number
   active: boolean
   onJump: (timeSec: number) => void
+  /** The replay version is on the page too; this button says which it is. */
+  replayHighlights: boolean
 }) {
   const [linkDraft, setLinkDraft] = useState('')
   const [videoDuration, setVideoDuration] = useState<number | null>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const youtubeRef = useRef<HTMLIFrameElement | null>(null)
-  const ytPlayerRef = useRef<{ seekTo: (s: number, allowAhead: boolean) => void; playVideo: () => void; pauseVideo: () => void } | null>(null)
+  // The readings exist only on the API script's player, not the desktop
+  // window's hand-made one.
+  const ytPlayerRef = useRef<{
+    seekTo: (s: number, allowAhead: boolean) => void; playVideo: () => void; pauseVideo: () => void
+    getCurrentTime?: () => number; getDuration?: () => number; getPlayerState?: () => number
+  } | null>(null)
   const seenSeek = useRef(0)
   const lastPositionWrite = useRef(0)
   const [playbackRate, setPlaybackRate] = useState(1)
@@ -76,6 +84,17 @@ export default function FootageView({ matchId, vod, onVodChange, fullGame, onFul
   const [youtubeFallback, setYoutubeFallback] = useState<'silent' | 'refused' | null>(null)
   const [youtubeAttempt, setYoutubeAttempt] = useState(0)
   const source = footageSource(vod, fullGame)
+  const playable = source === 'recorded' || source === 'youtube' || source === 'render'
+  const [reel, setReel] = useState<ReelMoment[]>([])
+
+  // The desktop review window's bridge does not carry this call.
+  useEffect(() => {
+    setReel([])
+    if (!playable || reviewHost.desktop) return
+    let cancelled = false
+    api.reel(matchId).then(r => { if (!cancelled) setReel(r) }).catch(() => undefined)
+    return () => { cancelled = true }
+  }, [matchId, playable])
 
   const interpolate = useMemo(() => clockMapper(vod?.meta?.clockMap), [vod])
 
@@ -160,21 +179,33 @@ export default function FootageView({ matchId, vod, onVodChange, fullGame, onFul
     }
   }
 
+  const highlights = useHighlights(reel, videoFor, interpolate, {
+    ready: () => !!(videoRef.current ?? ytPlayerRef.current?.getCurrentTime),
+    time: () => videoRef.current?.currentTime ?? ytPlayerRef.current?.getCurrentTime?.() ?? 0,
+    duration: () => videoRef.current?.duration || ytPlayerRef.current?.getDuration?.() || 0,
+    ended: () => videoRef.current?.ended ?? ytPlayerRef.current?.getPlayerState?.() === 0,
+    play: seekTo,
+    pause: () => { videoRef.current?.pause(); ytPlayerRef.current?.pauseVideo() },
+  })
+  const highlight = highlights.index === null ? null : highlights.windows[highlights.index] ?? null
+
   // Five seconds of approach before the moment. The view stays mounted while
   // another viewer is shown, so a seek waits until this one is on screen -
   // never play sound behind the map - and one seek is honoured once.
   useEffect(() => {
     if (!active || !moment || seekKey === 0 || seenSeek.current === seekKey) return
     seenSeek.current = seekKey
+    highlights.stop() // a moment picked by hand plays on past its window
     seekTo(Math.max(0, videoFor(moment.timeSec) - 5))
     // seekKey and active are the triggers; the rest is read at that instant.
   }, [seekKey, active]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (active) return
+    highlights.stop()
     videoRef.current?.pause()
     ytPlayerRef.current?.pauseVideo?.()
-  }, [active])
+  }, [active]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // The strip shares the video's width, so a marker's horizontal position IS
   // its place in the video. Until the file reports its length (a YouTube
@@ -263,7 +294,34 @@ export default function FootageView({ matchId, vod, onVodChange, fullGame, onFul
         </div>
       )}
 
-      {(source === 'recorded' || source === 'youtube' || source === 'render') && markers.length > 0 && (
+      {playable && !youtubeFallback && highlights.windows.length > 0 && (
+        <div className="highlights">
+          {highlight === null || highlights.index === null ? (
+            <>
+              <button type="button" className="action primary" onClick={() => highlights.go(0)}>{replayHighlights ? '▶ Highlights from this recording' : '▶ Watch highlights'}</button>
+              <span className="mut sm-text">
+                {highlights.windows.length} key moment{highlights.windows.length === 1 ? '' : 's'} · {clock(Math.round(highlights.totalSec))} — your fights, kills and deaths, back to back
+              </span>
+            </>
+          ) : (
+            <>
+              <div className="highlights-now" aria-live="polite">
+                <span className="mut">{highlights.index + 1} of {highlights.windows.length} · {clock(highlight.timeSec)}</span>
+                <b>{highlight.title}</b>
+                {highlight.detail && <span className="mut">{highlight.detail}</span>}
+              </div>
+              <div className="highlights-controls">
+                <button type="button" className="action" disabled={highlights.index === 0} onClick={() => highlights.go(highlights.index! - 1)}>Previous</button>
+                <button type="button" className="action" onClick={() => highlights.go(highlights.index!)}>Replay</button>
+                <button type="button" className="action" disabled={highlights.index === highlights.windows.length - 1} onClick={() => highlights.go(highlights.index! + 1)}>Next</button>
+                <button type="button" className="action" title="Leave the highlights; the video carries on from here" onClick={highlights.stop}>Stop highlights</button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {playable && markers.length > 0 && (
         <div className="footage-markers" aria-label="Moments">
           {markers.map(m => (
             <button key={`${m.kind}-${m.timeSec}`} type="button" className={`action footage-marker${isCurrent(m) ? ' active' : ''}`}

@@ -42,7 +42,8 @@ public sealed class RenderPendingCount(AccountRegistry registry, AccountScopes s
             var leases = scope.ServiceProvider.GetRequiredService<RenderLeaseService>();
             var clips = scope.ServiceProvider.GetRequiredService<ClipService>();
             var rows = (await clips.QueueAsync(leases, ct))
-                .Concat(await scope.ServiceProvider.GetRequiredService<FullGameService>().QueueRowsAsync(leases, ct));
+                .Concat(await scope.ServiceProvider.GetRequiredService<FullGameService>().QueueRowsAsync(leases, ct))
+                .Concat(await scope.ServiceProvider.GetRequiredService<HighlightsService>().QueueRowsAsync(leases, ct));
             // The queue rows are the anonymous shapes the Data page renders; the
             // status is the one field this needs.
             pending += rows.Count(r => System.Text.Json.JsonSerializer.SerializeToElement(r).GetProperty("Status").GetString() is "pending" or "partial");

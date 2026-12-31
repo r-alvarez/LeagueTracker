@@ -3,11 +3,12 @@ import { account } from '../account'
 import { auth } from '../auth'
 import { Link, useParams } from 'react-router-dom'
 import { api } from '../api'
-import type { ClipInfo, ClipsStatus, DeathEvent, FullGameStatus, MapMoment, MatchDetail as Detail, MatchTrack, Participant, Perks, TeamObjectiveCounts, VodStatus } from '../types'
+import type { ClipInfo, ClipsStatus, DeathEvent, FullGameStatus, HighlightsStatus, MapMoment, MatchDetail as Detail, MatchTrack, Participant, Perks, TeamObjectiveCounts, VodStatus } from '../types'
 import { sourceLabel, unitKind, useAbilityLabels, useChampionIcons, useLoadoutIcons } from '../champions'
 import Loadout from '../components/Loadout'
 import { ItemIcon, PerkIcon, UnitGlyph } from '../components/GameIcons'
 import VerdictStrip from '../components/VerdictStrip'
+import HighlightsCard from '../components/HighlightsCard'
 import MatchStage, { type StageJump } from '../components/MatchStage'
 import ClipReel from '../components/ClipReel'
 import { RelTime, tierClass } from '../components/Stats'
@@ -558,6 +559,7 @@ export default function MatchDetail() {
   const [clips, setClips] = useState<ClipInfo[]>([])
   const [clipsStatus, setClipsStatus] = useState<ClipsStatus | null>(null)
   const [fullGame, setFullGame] = useState<FullGameStatus | null>(null)
+  const [highlights, setHighlights] = useState<HighlightsStatus | null>(null)
   const [vod, setVod] = useState<VodStatus | null>(null)
   const [track, setTrack] = useState<MatchTrack | null>(null)
   const [jump, setJump] = useState<StageJump | null>(null)
@@ -574,6 +576,7 @@ export default function MatchDetail() {
     api.clips(id).then(setClips).catch(() => setClips([]))
     api.clipsStatus(id).then(setClipsStatus).catch(() => setClipsStatus(null))
     api.fullGameStatus(id).then(setFullGame).catch(() => setFullGame(null))
+    api.highlightsStatus(id).then(setHighlights).catch(() => setHighlights(null))
     api.vodStatus(id).then(setVod).catch(() => setVod(null))
     api.track(id).then(setTrack).catch(() => setTrack(null))
   }, [id])
@@ -707,10 +710,13 @@ export default function MatchDetail() {
 
       {m.hasTimeline && !m.isRemake && <VerdictStrip matchId={m.id} canManage={canManage} onJump={jumpTo} />}
 
+      <HighlightsCard key={m.id} matchId={m.id} fileName={`${m.champion} ${m.date.slice(0, 10)} highlights.mp4`}
+        status={highlights} onChange={setHighlights} canManage={canManage} />
+
       <MatchStage matchId={m.id} track={track && track.frames.length > 0 ? track : null} moments={moments}
         durationSec={Math.round(m.durationMin * 60)}
         vod={vod} onVodChange={setVod} fullGame={fullGame} onFullGameChange={setFullGame}
-        canManage={canManage} jumpTo={jump} theater={theater} onToggleTheater={toggleTheater} />
+        canManage={canManage} jumpTo={jump} theater={theater} onToggleTheater={toggleTheater} replayHighlights={highlights?.state === 'done'} />
 
       {/* Clips keep rendering and stay on disk as the backup copy, but once a
           recording (or its YouTube link) exists the footage covers the same

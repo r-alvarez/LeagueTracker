@@ -13,6 +13,10 @@ public sealed class MediaRetentionOptions
     public int ClipPatches { get; set; } = 2;
     public int ReplayPatches { get; set; } = 1;
     public bool ReclaimPersonalClips { get; set; } = true;
+    // Games that finished within this many days get highlights unasked.
+    public int HighlightWindowDays { get; set; } = 7;
+    // Every game makes one, so they go sooner than anything asked for.
+    public int HighlightRetentionDays { get; set; } = 14;
     public double PressureHeadroomGb { get; set; } = 10;
     public double AllowanceHeadroomFraction { get; set; } = 0.1;
     public int SweepMinutes { get; set; } = 60;
@@ -24,13 +28,13 @@ public sealed record RetainedMatch(string Id, string GameVersion, DateTime GameE
 
 public sealed record RetentionReport(
     int ReplaysExpired, int ClipMatchesExpired, int PersonalClipsReclaimed, int FullGamesExpired,
-    int PressureEvictions, long BytesFreed, bool Starved, bool DryRun = false)
+    int PressureEvictions, long BytesFreed, bool Starved, bool DryRun = false, int HighlightsExpired = 0)
 {
     public bool Changed => BytesFreed > 0 || FullGamesExpired > 0 || Starved;
 }
 
 public sealed class MediaRetentionService(
-    LeagueDbContext db, ClipService clips, ReplayArchiveService replays, FullGameService full, VodService vods,
+    LeagueDbContext db, ClipService clips, ReplayArchiveService replays, FullGameService full, HighlightsService highlights, VodService vods,
     RenderLeaseService leases, UploadQuota quota, PatchReference patchReference,
     IOptions<MediaRetentionOptions> options, IOptions<RiotOptions> riot, ILogger<MediaRetentionService> log)
 {
@@ -107,14 +111,26 @@ public sealed class MediaRetentionService(
 
         var fullGamesExpired = settings.DryRun ? 0 : full.SweepRetention(riot.Value.FullGameRetentionDays);
 
+        var highlightsExpired = 0;
+        var cutoff = DateTime.UtcNow.AddDays(-settings.HighlightRetentionDays);
+        if (!settings.DryRun && settings.HighlightRetentionDays > 0)
+        {
+            foreach (var video in highlights.Unkept().Where(v => v.RenderedUtc < cutoff))
+            {
+                freed += highlights.Expire(video.MatchId, "age");
+                highlightsExpired++;
+            }
+        }
+
         var (evictions, evictedBytes, starved) = settings.DryRun ? (0, 0L, false) : RelievePressure(known, settings);
         freed += evictedBytes;
 
-        return new RetentionReport(replaysExpired, clipMatchesExpired, reclaimedClips, fullGamesExpired, evictions, freed, starved, settings.DryRun);
+        return new RetentionReport(replaysExpired, clipMatchesExpired, reclaimedClips, fullGamesExpired, evictions, freed, starved, settings.DryRun, highlightsExpired);
     }
 
     // Disk and allowance refuse uploads independently, so both are relieved.
-    // Full renders go first: heaviest and rarely watched.
+    // Highlights go first: every game makes one, so they must never push out
+    // what somebody asked for. Then full renders: heaviest, rarely watched.
     private (int Evictions, long Bytes, bool Starved) RelievePressure(Dictionary<string, RetainedMatch> known, MediaRetentionOptions settings)
     {
         var headroom = quota.Headroom();
@@ -133,6 +149,14 @@ public sealed class MediaRetentionService(
             diskLeft += bytes;
             allowanceLeft += bytes;
             evictions++;
+        }
+
+        foreach (var video in highlights.Unkept().OrderBy(v => v.RenderedUtc))
+        {
+            if (!UnderPressure()) break;
+            if (Busy(video.MatchId)) continue;
+            Freed(highlights.Expire(video.MatchId, "pressure"));
+            log.LogInformation("Pressure: evicted highlights {MatchId} ({Mb:0} MB)", video.MatchId, video.Bytes / 1024.0 / 1024);
         }
 
         foreach (var render in full.UnkeptRenders().OrderBy(r => r.RenderedUtc).ToList())
@@ -165,5 +189,6 @@ public sealed class MediaRetentionService(
         return (evictions, freed, starved);
     }
 
-    private bool Busy(string matchId) => leases.IsLeased($"clips:{matchId}") || leases.IsLeased($"full:{matchId}");
+    private bool Busy(string matchId) => leases.IsLeased($"clips:{matchId}") || leases.IsLeased($"full:{matchId}")
+        || leases.IsLeased(HighlightsService.LeaseKey(matchId));
 }

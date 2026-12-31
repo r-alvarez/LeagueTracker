@@ -225,9 +225,9 @@ export default function DataPage() {
                           </td>
                           <td className="games"><div className="games-list">
                             {g.rows.map(r => (
-                              <span key={r.matchId} className="failed-game">
+                              <span key={`${r.kind}-${r.matchId}`} className="failed-game">
                                 <Link to={`/matches/${r.matchId}`} title={r.matchId}>
-                                  {r.champion} · {new Date(r.gameEndUtc).toLocaleDateString()}
+                                  {r.champion} · {new Date(r.gameEndUtc).toLocaleDateString()}{r.kind === 'highlights' && ' · highlights'}
                                 </Link>
                                 <button className="dismiss-x" title="Retry - back into the render queue (the agent picks it up next pass)"
                                   onClick={async () => { await api.retryRender(r.matchId, r.kind, true); reloadRenderQueue() }}>↻</button>
@@ -271,7 +271,7 @@ export default function DataPage() {
           </p>
           <div className="status-tiles">
             {([['raw games', storage.rawGamesMb], ['replays', storage.replaysMb], ['clips', storage.clipsMb], ['kept clips', storage.keptClipsMb],
-              ['full games', storage.fullGamesMb], ['recordings', storage.vodsMb], ['database', storage.databaseMb]] as const).map(([label, mb]) => (
+              ['full games', storage.fullGamesMb], ['highlights', storage.highlightsMb], ['recordings', storage.vodsMb], ['database', storage.databaseMb]] as const).map(([label, mb]) => (
               <div key={label} className="tile status-tile">
                 <div className="value">{mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`}</div>
                 <div className="label">{label}</div>

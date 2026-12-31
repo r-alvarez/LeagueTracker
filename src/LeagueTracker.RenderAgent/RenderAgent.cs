@@ -700,6 +700,8 @@ public sealed class RenderAgent(AgentConfig config)
         // process (the verification writes against the live process). Fight
         // windows follow other fighters, so a job can hold several targets.
         var verifiedNames = new Dictionary<string, string?>();
+        // Highlights are one video: the windows stay here until the last is in.
+        var parts = new List<string>();
         using var replayApi = new ReplayApiClient();
 
         async Task<string?> CameraNameForAsync(string? name, string? champion)
@@ -884,6 +886,13 @@ public sealed class RenderAgent(AgentConfig config)
                     // overran the whole window (dead-champion waits), where
                     // late footage beats none.
                     var playhead = await replayApi.GetPlaybackAsync(ct);
+                    // A clip may open early; a joined video may not - it would
+                    // repeat the end of the moment before.
+                    if (job.IsHighlights && playhead is { } early && early.Time < window.StartSec)
+                    {
+                        await Task.Delay(TimeSpan.FromSeconds(window.StartSec - early.Time), ct);
+                        playhead = await replayApi.GetPlaybackAsync(ct);
+                    }
                     var captureSec = playhead is { } at
                         ? Math.Max(8, (int)Math.Round(window.EndSec - at.Time))
                         : duration;
@@ -944,9 +953,22 @@ public sealed class RenderAgent(AgentConfig config)
                     throw new RenderPostponedException($"window {window.Index}'s camera did not engage (user active?)");
                 }
 
+                if (job.IsHighlights)
+                {
+                    parts.Add(output);
+                    continue;
+                }
                 await tracker.UploadAsync(job, window.Index, output, ct);
                 File.Delete(output);
                 Log.Info($"Window {window.Index}: uploaded");
+            }
+            if (job.IsHighlights)
+            {
+                // A moment the replay cannot show is a gap in the video, not a
+                // reason to have none.
+                if (skippedWindows is { Count: > 0 }) Log.Warn($"Highlights go without {skippedWindows.Count} moment(s): {string.Join("; ", skippedWindows.Select(s => s.Reason).Distinct())}");
+                await DeliverHighlightsAsync(tracker, job, parts, ct);
+                return;
             }
             if (skippedWindows is { Count: > 0 })
             {
@@ -973,6 +995,28 @@ public sealed class RenderAgent(AgentConfig config)
             try { if (game is { HasExited: false }) game.Kill(entireProcessTree: true); } catch { /* already gone */ }
             game?.Dispose();
             if (File.Exists(roflPath)) File.Delete(roflPath);
+            foreach (var part in parts) File.Delete(part);
+        }
+    }
+
+    /// Every part comes from the same capture settings, so they join without
+    /// re-encoding. faststart lets the page play it before it has loaded.
+    private async Task DeliverHighlightsAsync(TrackerClient tracker, RenderJob job, List<string> parts, CancellationToken ct)
+    {
+        if (parts is not { Count: > 0 }) throw new InvalidOperationException("none of the moments could be filmed from this replay");
+        var list = Path.Combine(_workDir, $"{job.MatchId}-highlights.txt");
+        var joined = Path.Combine(_workDir, $"{job.MatchId}-highlights.mp4");
+        try
+        {
+            await File.WriteAllLinesAsync(list, parts.Select(p => $"file '{p.Replace('\\', '/').Replace("'", "'\\''")}'"), ct);
+            await RunFfmpegAsync($"-y -f concat -safe 0 -i \"{list}\" -c copy -movflags +faststart \"{joined}\"", ct);
+            await tracker.UploadHighlightsAsync(job, joined, ct);
+            Log.Info($"Highlights uploaded: {parts.Count} moment(s), {new FileInfo(joined).Length / 1024 / 1024} MB");
+        }
+        finally
+        {
+            File.Delete(list);
+            File.Delete(joined);
         }
     }
 
@@ -980,6 +1024,7 @@ public sealed class RenderAgent(AgentConfig config)
     /// is an ffmpeg test pattern stamped with the window's in-game clock.
     private async Task MockRenderJobAsync(TrackerClient tracker, RenderJob job, List<ClipWindow> windows, CancellationToken ct)
     {
+        var parts = new List<string>();
         foreach (var window in windows)
         {
             var output = Path.Combine(_workDir, $"{job.MatchId}-w{window.Index:00}.mp4");
@@ -988,10 +1033,18 @@ public sealed class RenderAgent(AgentConfig config)
             // Plain test pattern - drawtext needs fontconfig, which Windows ffmpeg
             // builds crash on; the burnt-in frame counter is enough to eyeball.
             await RunFfmpegAsync($"-y -f lavfi -i testsrc2=size=1280x720:rate=30 -t {duration} -c:v libx264 -preset veryfast -crf 28 -pix_fmt yuv420p \"{output}\"", ct);
+            if (job.IsHighlights)
+            {
+                parts.Add(output);
+                continue;
+            }
             await tracker.UploadAsync(job, window.Index, output, ct);
             File.Delete(output);
             Log.Info($"Window {window.Index}: mock clip uploaded ({duration}s)");
         }
+        if (!job.IsHighlights) return;
+        await DeliverHighlightsAsync(tracker, job, parts, ct);
+        foreach (var part in parts) File.Delete(part);
     }
 
     private string LeagueRoot => Path.GetDirectoryName(_gameDir)!;

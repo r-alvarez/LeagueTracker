@@ -31,6 +31,7 @@ public sealed record RenderJob(
     string? MyName, string? MyChampion, List<ClipWindow> Windows)
 {
     public bool IsFullGame => Kind is "full";
+    public bool IsHighlights => Kind is "highlights";
 }
 
 /// Path is the server's canonical address ("euw/ImRA-87166"); a server from
@@ -205,7 +206,7 @@ public sealed class TrackerClient
 
     public async Task<RenderJob?> ClaimNextAsync(CancellationToken ct)
     {
-        using var resp = await _http.PostAsync($"{Api}/render/next?agent={Uri.EscapeDataString(_agentName)}", null, ct);
+        using var resp = await _http.PostAsync($"{Api}/render/next?agent={Uri.EscapeDataString(_agentName)}&kinds=clips,full,highlights", null, ct);
         if (resp.StatusCode == HttpStatusCode.NoContent) return null;
         resp.EnsureSuccessStatusCode();
         if (!IsJson(resp))
@@ -458,6 +459,49 @@ public sealed class TrackerClient
                 throw new HttpRequestException($"{ex.Message} ({Root(ex).Message})", ex, ex.StatusCode);
             }
         }
+    }
+
+    /// The joined highlights: minutes of video, past what one PUT survives the
+    /// proxy with, so it goes in pieces like a VOD - sized to land well inside
+    /// the ~60s a body gets - and each piece retries on its own.
+    public async Task UploadHighlightsAsync(RenderJob job, string mp4Path, CancellationToken ct)
+    {
+        const int ChunkBytes = 32 * 1024 * 1024;
+        using var priority = UploadThrottle.Shared?.Priority();
+        await using var file = File.OpenRead(mp4Path);
+        var buffer = new byte[ChunkBytes];
+        long offset = 0;
+        while (offset < file.Length)
+        {
+            var read = await file.ReadAtLeastAsync(buffer, (int)Math.Min(ChunkBytes, file.Length - offset), throwOnEndOfStream: false, ct);
+            if (read == 0) break;
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    using var request = new HttpRequestMessage(HttpMethod.Put, $"{Api}/render/{job.MatchId}/highlights/chunk?offset={offset}")
+                    {
+                        Content = new ByteArrayContent(buffer, 0, read),
+                    };
+                    request.Headers.ExpectContinue = true; // hear a refusal before sending, as in UploadAsync
+                    using var resp = await _http.SendAsync(request, ct);
+                    if (resp.StatusCode is HttpStatusCode.InsufficientStorage or HttpStatusCode.RequestEntityTooLarge)
+                    {
+                        throw new UploadRefusedException($"the tracker refused it ({(int)resp.StatusCode}): {Reason(await resp.Content.ReadAsStringAsync(ct))}");
+                    }
+                    resp.EnsureSuccessStatusCode();
+                    break;
+                }
+                catch (Exception ex) when (ex is HttpRequestException or IOException && !ct.IsCancellationRequested && attempt < 3)
+                {
+                    Log.Warn($"Highlights upload at {offset / 1024 / 1024} MB failed ({Root(ex).Message}) - retry {attempt + 1}/3 in {10 * attempt}s");
+                    await Task.Delay(TimeSpan.FromSeconds(10 * attempt), ct);
+                }
+            }
+            offset += read;
+        }
+        using var commit = await _http.PostAsync($"{Api}/render/{job.MatchId}/highlights/commit?size={file.Length}", null, ct);
+        commit.EnsureSuccessStatusCode();
     }
 
     private static Exception Root(Exception ex) { while (ex.InnerException is { } inner) ex = inner; return ex; }

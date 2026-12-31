@@ -1,6 +1,6 @@
 import { account } from './account'
 import { csrfHeaders } from './auth'
-import type { AdminUsers, AgentKey, AnalyticsSummary, BuildVersion, ClaimInfo, InviteResult, JoinCodeInfo, MyAgents, ClipInfo, ClipsStatus, FullGameStatus, FundamentalsResponse, Gameplan, GameplanAdherence, GameplanImportResult, GameplanSummary, JobStatus, LensResponse, LiveGame, LpPerGame, LpPoint, MatchDetail, MatchFacets, MatchFilters, MatchGameplan, MatchPage, MatchReview, MatchTrack, ReferencePoint, RenderQueueRow, ReviewVerdicts, Stats, StopLoss, StorageInfo, Status, VodStatus } from './types'
+import type { AdminUsers, AgentKey, AnalyticsSummary, BuildVersion, ClaimInfo, InviteResult, JoinCodeInfo, MyAgents, ReelMoment, ClipInfo, ClipsStatus, FullGameStatus, HighlightsStatus, FundamentalsResponse, Gameplan, GameplanAdherence, GameplanImportResult, GameplanSummary, JobStatus, LensResponse, LiveGame, LpPerGame, LpPoint, MatchDetail, MatchFacets, MatchFilters, MatchGameplan, MatchPage, MatchReview, MatchTrack, ReferencePoint, RenderQueueRow, ReviewVerdicts, Stats, StopLoss, StorageInfo, Status, VodStatus } from './types'
 
 /// Every API call goes through here: account-scoped URL rewriting, the
 /// session cookie, and the CSRF header on writes. Bare fetch() elsewhere is
@@ -106,6 +106,11 @@ export const api = {
   },
   renderQueue: () => get<RenderQueueRow[]>('/api/render/queue'),
   vodStatus: (id: string) => get<VodStatus>(`/api/matches/${id}/vod/status`),
+  reel: async (id: string): Promise<ReelMoment[]> => {
+    const r = await apiFetch(`/api/matches/${id}/reel`)
+    if (!r.ok) throw new Error(`/api/matches/${id}/reel -> HTTP ${r.status}`)
+    return ((await r.json()) as { moments: ReelMoment[] }).moments
+  },
   setVodLink: async (id: string, url: string): Promise<VodStatus> => {
     const r = await apiFetch(`/api/matches/${id}/vod/link`, {
       method: 'POST',
@@ -120,8 +125,16 @@ export const api = {
   requestFullGame: (id: string) => post<FullGameStatus>(`/api/matches/${id}/fullgame`),
   toggleFullGameKeep: (id: string) => post<FullGameStatus>(`/api/matches/${id}/fullgame/keep`),
   deleteFullGame: async (id: string) => { await apiFetch(`/api/matches/${id}/fullgame`, { method: 'DELETE' }) },
-  retryRender: async (id: string, kind: 'clips' | 'full', keep = false) => { await apiFetch(`/api/render/${id}/retry?kind=${kind}${keep ? '&keep=true' : ''}`, { method: 'POST' }) },
-  dismissRender: async (id: string, kind: 'clips' | 'full') => { await apiFetch(`/api/render/${id}/dismiss?kind=${kind}`, { method: 'POST' }) },
+  highlightsStatus: (id: string) => get<HighlightsStatus>(`/api/matches/${id}/highlights/status`),
+  requestHighlights: (id: string) => postJson<HighlightsStatus>(`/api/matches/${id}/highlights`, {}),
+  toggleHighlightsKeep: (id: string) => postJson<HighlightsStatus>(`/api/matches/${id}/highlights/keep`, {}),
+  deleteHighlights: async (id: string): Promise<HighlightsStatus> => {
+    const r = await apiFetch(`/api/matches/${id}/highlights`, { method: 'DELETE' })
+    if (!r.ok) throw new Error(await errorText(r))
+    return r.json()
+  },
+  retryRender: async (id: string, kind: RenderQueueRow['kind'], keep = false) => { await apiFetch(`/api/render/${id}/retry?kind=${kind}${keep ? '&keep=true' : ''}`, { method: 'POST' }) },
+  dismissRender: async (id: string, kind: RenderQueueRow['kind']) => { await apiFetch(`/api/render/${id}/dismiss?kind=${kind}`, { method: 'POST' }) },
   saveSettings: async (settings: { mediaPublic?: boolean; hideLp?: boolean; displayName?: string }) => {
     const r = await apiFetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings) })
     if (!r.ok) throw new Error(`settings -> HTTP ${r.status}`)

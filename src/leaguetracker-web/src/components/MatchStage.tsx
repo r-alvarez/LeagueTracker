@@ -21,7 +21,7 @@ export interface StageJump { timeSec: number; nonce: number }
 // One list of moments, two ways to look at each: the map drawn from the
 // timeline, the footage if any exists. Every clock on the page lands here
 // through jumpTo.
-export default function MatchStage({ matchId, track, moments, durationSec, vod, onVodChange, fullGame, onFullGameChange, canManage, jumpTo, theater, onToggleTheater }: {
+export default function MatchStage({ matchId, track, moments, durationSec, vod, onVodChange, fullGame, onFullGameChange, canManage, jumpTo, theater, onToggleTheater, replayHighlights }: {
   matchId: string
   track: MatchTrack | null
   moments: MapMoment[]
@@ -34,6 +34,7 @@ export default function MatchStage({ matchId, track, moments, durationSec, vod, 
   jumpTo: StageJump | null
   theater: boolean
   onToggleTheater: () => void
+  replayHighlights: boolean
 }) {
   const source = footageSource(vod, fullGame)
   const hasFootage = source === 'recorded' || source === 'youtube' || source === 'render'
@@ -156,7 +157,7 @@ export default function MatchStage({ matchId, track, moments, durationSec, vod, 
         <div className="stage-view" hidden={view !== 'footage'}>
           <FootageView matchId={matchId} vod={vod} onVodChange={onVodChange} fullGame={fullGame} onFullGameChange={onFullGameChange}
             canManage={canManage} moment={moment} moments={moments} durationSec={durationSec} seekKey={seekKey} active={view === 'footage'}
-            onJump={jump} />
+            onJump={jump} replayHighlights={replayHighlights} />
         </div>
         {view === 'map' && (
           <p className="mut sm-text map-caption">

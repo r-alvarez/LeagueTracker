@@ -514,7 +514,7 @@ export interface RenderQueueRow {
   matchId: string
   champion: string
   gameEndUtc: string
-  kind: 'clips' | 'full'
+  kind: 'clips' | 'full' | 'highlights'
   status: 'pending' | 'partial' | 'rendering' | 'done' | 'failed' | 'no-events'
   error: string | null
   gaps: string | null
@@ -527,6 +527,17 @@ export interface FullGameStatus {
   sizeMb: number | null
   renderedUtc: string | null
   error: string | null
+}
+
+/** The post-game review filmed from the replay, one mp4 per game. */
+export interface HighlightsStatus {
+  state: 'none' | 'pending' | 'rendering' | 'done' | 'failed' | 'expired'
+  keep: boolean
+  sizeMb: number | null
+  renderedUtc: string | null
+  error: string | null
+  /** The replay is still here and nothing is queued: an owner may ask. */
+  canRequest: boolean
 }
 
 export interface VodClockPair {
@@ -579,11 +590,22 @@ export interface VodStatus {
   apm: VodApm | null
 }
 
+/** One stop of the post-game review, in game-clock seconds. */
+export interface ReelMoment {
+  kind: 'fight' | 'kill' | 'death'
+  timeSec: number
+  startSec: number
+  endSec: number
+  title: string
+  detail: string
+}
+
 export interface StorageInfo {
   rawGamesMb: number
   replaysMb: number
   clipsMb: number
   fullGamesMb: number
+  highlightsMb: number
   vodsMb: number
   databaseMb: number
   keptClipsMb: number

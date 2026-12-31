@@ -89,7 +89,7 @@ function LocalPlayer({ recording, selected, showAnalysis }: { recording: Recordi
     {error && <p role="alert" className="review-notice">{error}</p>}
     {vod ? <div className="card"><FootageView matchId={recording.matchId ?? recording.id} vod={vod} onVodChange={setVod}
       fullGame={null} onFullGameChange={() => undefined} canManage={false} moment={null} moments={[]} durationSec={recording.durationSec}
-      seekKey={0} active onJump={() => undefined} /></div> : <p className="mut">Opening recording…</p>}
+      seekKey={0} active onJump={() => undefined} replayHighlights={false} /></div> : <p className="mut">Opening recording…</p>}
     <div className="review-notice">
       {ready ? <><span>{stale ? 'Saved analysis is available.' : 'Your gameplay analysis is ready.'}</span><button className="action primary" onClick={showAnalysis}>Review moments & metrics</button></>
         : <><span>{selected ? 'You can watch now. Analysis will be available after this match syncs.' : 'Choose your account above to add moments and metrics.'}</span>

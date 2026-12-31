@@ -16,6 +16,7 @@ public class MediaRetentionTests : IDisposable
     private readonly ClipService _clips;
     private readonly ReplayArchiveService _replays;
     private readonly FullGameService _full;
+    private readonly HighlightsService _highlights;
     private readonly VodService _vods;
     private long _freeBytes = 500 * Gb;
 
@@ -28,6 +29,7 @@ public class MediaRetentionTests : IDisposable
         _vods = new VodService(paths);
         _clips = new ClipService(null!, _replays, _vods, paths);
         _full = new FullGameService(null!, _replays, paths);
+        _highlights = new HighlightsService(null!, _replays, null!, paths, Options.Create(new MediaRetentionOptions()));
         Paths = paths;
     }
 
@@ -41,7 +43,7 @@ public class MediaRetentionTests : IDisposable
     private MediaRetentionService Service(MediaRetentionOptions? options = null, double allowanceGb = 60, double minFreeGb = 20)
     {
         var quota = new UploadQuota(Paths, Options.Create(new UploadsOptions { MaxMediaGbPerAccount = allowanceGb, MinFreeGb = minFreeGb }), _ => _freeBytes);
-        return new MediaRetentionService(null!, _clips, _replays, _full, _vods, _leases, quota, null!,
+        return new MediaRetentionService(null!, _clips, _replays, _full, _highlights, _vods, _leases, quota, null!,
             Options.Create(options ?? new MediaRetentionOptions()), Options.Create(new RiotOptions()), NullLogger<MediaRetentionService>.Instance);
     }
 
@@ -182,6 +184,82 @@ public class MediaRetentionTests : IDisposable
         Assert.Equal(1, report.PressureEvictions);
         Assert.Null(_full.VideoPath("EUW1_9"));
         Assert.True(_clips.HasClips(game.Id));
+    }
+
+    private void Highlights(string id, int mb = 1, int ageDays = 0)
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "highlights"));
+        var path = Path.Combine(_root, "highlights", $"{id}.mp4");
+        File.WriteAllBytes(path, new byte[mb * 1024 * 1024]);
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddDays(-ageDays));
+    }
+
+    [Fact]
+    public async Task Highlights_expire_by_age_unless_kept()
+    {
+        Highlights("EUW1_1", ageDays: 15);
+        Highlights("EUW1_2", ageDays: 13);
+        Highlights("EUW1_3", ageDays: 15);
+        Assert.Null(_highlights.ToggleKeep("EUW1_3", 0, Gb));
+
+        var report = await Service().SweepAsync(Patches, [], CancellationToken.None);
+
+        Assert.Equal(1, report.HighlightsExpired);
+        Assert.Null(_highlights.VideoPath("EUW1_1"));
+        Assert.NotNull(_highlights.VideoPath("EUW1_2"));
+        Assert.NotNull(_highlights.VideoPath("EUW1_3"));
+    }
+
+    [Fact]
+    public async Task Pressure_takes_highlights_before_a_full_render_somebody_asked_for()
+    {
+        Highlights("EUW1_1", mb: 8, ageDays: 2);
+        Highlights("EUW1_2", mb: 8, ageDays: 1);
+        Directory.CreateDirectory(Path.Combine(_root, "fullgames"));
+        File.WriteAllBytes(Path.Combine(_root, "fullgames", "EUW1_9.mp4"), new byte[8 * 1024 * 1024]);
+        _freeBytes = 30 * Gb - 4 * 1024 * 1024;
+
+        var report = await Service().SweepAsync(Patches, [], CancellationToken.None);
+
+        Assert.Equal(1, report.PressureEvictions);
+        Assert.Null(_highlights.VideoPath("EUW1_1"));
+        Assert.NotNull(_highlights.VideoPath("EUW1_2"));
+        Assert.NotNull(_full.VideoPath("EUW1_9"));
+    }
+
+    [Fact]
+    public async Task A_replay_being_filmed_for_highlights_is_not_dropped()
+    {
+        var old = await GameAsync("EUW1_1", "16.15", new DateTime(2026, 8, 1), fightClips: 0, momentClips: 0);
+        Replay(old.Id);
+        _leases.TryClaim(HighlightsService.LeaseKey(old.Id), "box");
+
+        await Service().SweepAsync(Patches, [old], CancellationToken.None);
+
+        Assert.NotNull(_replays.PathFor(old.Id));
+    }
+
+    [Fact]
+    public void Kept_highlights_share_the_cap_with_other_pins()
+    {
+        Highlights("EUW1_1", mb: 3);
+
+        Assert.Contains("over the", _highlights.ToggleKeep("EUW1_1", 2 * 1024 * 1024, 4 * 1024 * 1024));
+        Assert.Null(_highlights.ToggleKeep("EUW1_1", 1024 * 1024, 4 * 1024 * 1024));
+        Assert.Equal(3L * 1024 * 1024, _highlights.KeptBytes());
+    }
+
+    [Fact]
+    public void An_owner_request_lifts_a_failure_and_needs_the_replay()
+    {
+        _highlights.MarkFailed("EUW1_1", "camera did not engage");
+        Assert.NotNull(_highlights.Request("EUW1_1"));
+        Assert.Equal("camera did not engage", _highlights.FailReason("EUW1_1"));
+
+        Replay("EUW1_1");
+        Assert.Null(_highlights.Request("EUW1_1"));
+        Assert.Null(_highlights.FailReason("EUW1_1"));
+        Assert.Null(_highlights.VideoTargetPath("../escape"));
     }
 
     [Fact]

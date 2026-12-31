@@ -64,6 +64,7 @@ builder.Services.AddScoped<ChallengesBenchmarkService>();
 builder.Services.AddScoped<ReplayArchiveService>();
 builder.Services.AddScoped<ClipService>();
 builder.Services.AddScoped<FullGameService>();
+builder.Services.AddScoped<HighlightsService>();
 builder.Services.AddScoped<TimelineSeriesService>();
 builder.Services.AddScoped<MatchTrackService>();
 builder.Services.AddScoped<LensService>();
@@ -283,6 +284,47 @@ static async Task<IResult> StoreUploadAsync(HttpRequest request, string target, 
     }
     File.Move(temp, target, overwrite: true);
     return Results.Ok(new { bytes = new FileInfo(target).Length });
+}
+
+// A video past Cloudflare's ~100MB body limit arrives as ordered pieces in
+// {target}.part, then a commit that checks the assembled size.
+static async Task<IResult> AppendChunkAsync(HttpRequest request, string part, long offset, UploadQuota quota, long maxBytes, CancellationToken ct)
+{
+    if (offset < 0 || offset >= maxBytes) return Refuse(UploadRefusal.TooLarge);
+    // The assembled file, not the chunk, is what the cap bounds: appends at
+    // offset <= length were otherwise open-ended.
+    using var reservation = quota.Reserve(request.ContentLength, maxBytes - offset);
+    if (reservation.Refusal is { } refused) return Refuse(refused);
+
+    request.HttpContext.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>()!
+        .MaxRequestBodySize = 256L * 1024 * 1024;
+
+    Directory.CreateDirectory(Path.GetDirectoryName(part)!);
+    await using var file = new FileStream(part, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
+    if (offset > file.Length) return Results.Conflict(new { expected = file.Length });
+    // Starting over: a re-render is a different file, and the tail of a longer
+    // abandoned one would fail the size check at commit.
+    if (offset == 0) file.SetLength(0);
+    file.Seek(offset, SeekOrigin.Begin);
+    if (!await UploadQuota.CopyWithinAsync(request.Body, file, reservation.Budget, ct))
+    {
+        file.SetLength(0);
+        return Refuse(reservation.Exceeded);
+    }
+    return Results.Ok(new { length = file.Length });
+}
+
+static IResult CommitChunks(string? target, long size)
+{
+    if (target is null || !File.Exists(target + ".part")) return Results.NotFound();
+    var part = target + ".part";
+    if (new FileInfo(part).Length != size)
+    {
+        File.Delete(part); // wrong size = a chunk went missing; restart clean
+        return Results.Conflict(new { error = "assembled size mismatch - upload restarted" });
+    }
+    File.Move(part, target, overwrite: true);
+    return Results.Ok();
 }
 
 static IResult Refuse(UploadRefusal refusal) => Results.Json(
@@ -907,38 +949,11 @@ recorder.MapPut("/vods/{matchId}/chunk", async (string matchId, long offset, Htt
 {
     if (!await db.Matches.AsNoTracking().AnyAsync(m => m.Id == matchId, ct)) return Results.NotFound();
     if (vods.TargetPath(matchId, "vod.mp4.part") is not { } part) return Results.BadRequest();
-    if (offset < 0 || offset >= quota.MaxVodBytes) return Refuse(UploadRefusal.TooLarge);
-    // The assembled file, not the chunk, is what the cap bounds: appends at
-    // offset <= length were otherwise open-ended.
-    using var reservation = quota.Reserve(request.ContentLength, quota.MaxVodBytes - offset);
-    if (reservation.Refusal is { } refused) return Refuse(refused);
-
-    request.HttpContext.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>()!
-        .MaxRequestBodySize = 256L * 1024 * 1024;
-
-    Directory.CreateDirectory(Path.GetDirectoryName(part)!);
-    await using var file = new FileStream(part, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
-    if (offset > file.Length) return Results.Conflict(new { expected = file.Length });
-    file.Seek(offset, SeekOrigin.Begin);
-    if (!await UploadQuota.CopyWithinAsync(request.Body, file, reservation.Budget, ct))
-    {
-        file.SetLength(0);
-        return Refuse(reservation.Exceeded);
-    }
-    return Results.Ok(new { length = file.Length });
+    return await AppendChunkAsync(request, part, offset, quota, quota.MaxVodBytes, ct);
 });
 
 recorder.MapPost("/vods/{matchId}/commit", (string matchId, long size, VodService vods) =>
-{
-    if (vods.TargetPath(matchId, "vod.mp4.part") is not { } part || !File.Exists(part)) return Results.NotFound();
-    if (new FileInfo(part).Length != size)
-    {
-        File.Delete(part); // wrong size = a chunk went missing; restart clean
-        return Results.Conflict(new { error = "assembled size mismatch - upload restarted" });
-    }
-    File.Move(part, vods.TargetPath(matchId, "vod.mp4")!, overwrite: true);
-    return Results.Ok();
-});
+    CommitChunks(vods.TargetPath(matchId, "vod.mp4"), size));
 
 // Sidecar pieces (small): recording metadata, input telemetry, thumbnail.
 // Accepted for any known match WITHOUT requiring the mp4 - in the
@@ -1002,6 +1017,32 @@ owner.MapDelete("/matches/{id}/fullgame", (string id, FullGameService full) =>
     return Results.Ok();
 });
 
+// --- Highlights (the post-game review filmed from the replay, every recent game) ---
+
+media.MapGet("/matches/{id}/highlights/status", async (string id, HighlightsService highlights, RenderLeaseService leases, CancellationToken ct) =>
+    Results.Ok(await highlights.StatusAsync(id, leases, ct)));
+
+media.MapGet("/matches/{id}/highlights", (string id, HighlightsService highlights) =>
+    highlights.VideoPath(id) is { } path
+        ? Results.File(path, "video/mp4", enableRangeProcessing: true)
+        : Results.NotFound());
+
+owner.MapPost("/matches/{id}/highlights", async (string id, HighlightsService highlights, RenderLeaseService leases, CancellationToken ct) =>
+    highlights.Request(id) is { } error
+        ? Results.BadRequest(new { error })
+        : Results.Ok(await highlights.StatusAsync(id, leases, ct)));
+
+owner.MapPost("/matches/{id}/highlights/keep", async (string id, HighlightsService highlights, ClipService clips, UploadQuota quota, RenderLeaseService leases, CancellationToken ct) =>
+    highlights.ToggleKeep(id, clips.KeptBytes(), quota.MaxKeptBytes) is { } error
+        ? Results.Conflict(new { error })
+        : Results.Ok(await highlights.StatusAsync(id, leases, ct)));
+
+owner.MapDelete("/matches/{id}/highlights", async (string id, HighlightsService highlights, RenderLeaseService leases, CancellationToken ct) =>
+{
+    highlights.Expire(id, "deleted");
+    return Results.Ok(await highlights.StatusAsync(id, leases, ct));
+});
+
 // Disk usage per artifact family - keeps the storage cost of renders visible.
 owner.MapGet("/storage", async (DataPaths paths, LeagueDbContext db, UploadQuota quota, ClipService clips, PatchReference patches,
     IOptions<MediaRetentionOptions> retention, CancellationToken ct) =>
@@ -1017,6 +1058,7 @@ owner.MapGet("/storage", async (DataPaths paths, LeagueDbContext db, UploadQuota
         ReplaysMb = DirMb(Path.Combine(paths.DataDir, "replays")),
         ClipsMb = DirMb(Path.Combine(paths.DataDir, "clips")),
         FullGamesMb = DirMb(Path.Combine(paths.DataDir, "fullgames")),
+        HighlightsMb = DirMb(Path.Combine(paths.DataDir, "highlights")),
         VodsMb = DirMb(Path.Combine(paths.DataDir, "vods")),
         DatabaseMb = Math.Round(await db.Database.SqlQueryRaw<long>(DatabaseServer.SchemaBytesSql).SingleAsync(ct) / 1024.0 / 1024.0, 1),
         KeptClipsMb = Math.Round(clips.KeptBytes() / 1024.0 / 1024, 1),
@@ -1034,14 +1076,14 @@ owner.MapGet("/storage", async (DataPaths paths, LeagueDbContext db, UploadQuota
 
 // --- Render jobs (served to the render agent on the gaming PC) -------------------
 
-renderRead.MapGet("/render/queue", async (ClipService clips, FullGameService full, RenderLeaseService leases, CancellationToken ct) =>
-    Results.Ok((await clips.QueueAsync(leases, ct)).Concat(await full.QueueRowsAsync(leases, ct))));
+renderRead.MapGet("/render/queue", async (ClipService clips, FullGameService full, HighlightsService highlights, RenderLeaseService leases, CancellationToken ct) =>
+    Results.Ok((await clips.QueueAsync(leases, ct)).Concat(await full.QueueRowsAsync(leases, ct)).Concat(await highlights.QueueRowsAsync(leases, ct))));
 
 // Claim the next renderable job. Clip jobs first (cheap, automatic, serve the
 // review loop), then explicit full-game requests. The plan manifest is written
 // at claim time so uploads can be validated against it.
-render.MapPost("/render/next", async (AccountContext acct, ClipService clips, FullGameService full, RenderLeaseService leases,
-    ReplayArchiveService replays, VodService vods, LeagueDbContext db, Caller caller, CancellationToken ct = default) =>
+render.MapPost("/render/next", async (AccountContext acct, ClipService clips, FullGameService full, HighlightsService highlights, RenderLeaseService leases,
+    ReplayArchiveService replays, VodService vods, LeagueDbContext db, Caller caller, string? kinds = null, CancellationToken ct = default) =>
 {
     // The lease is held by the key that authenticated - never a name the
     // caller chose (audit T-M1).
@@ -1118,6 +1160,27 @@ render.MapPost("/render/next", async (AccountContext acct, ClipService clips, Fu
         });
     }
 
+    // Last: automatic and the longest of the routine jobs, so nothing waits
+    // behind them. Only for an agent that says it can join the moments - an
+    // older one would upload them as clips.
+    if (kinds?.Split(',').Contains("highlights") is not true) return Results.NoContent();
+    foreach (var game in await highlights.CandidatesAsync(null, ct))
+    {
+        if (leases.IsLeased(HighlightsService.LeaseKey(game.MatchId))) continue;
+        if (await highlights.WindowsAsync(game.MatchId, ct) is not { Count: > 0 } windows) continue;
+        if (!leases.TryClaim(HighlightsService.LeaseKey(game.MatchId), agent, HighlightsService.LeaseFor(windows))) continue;
+        var (myName, myChampion) = await CameraTargetAsync(game.MatchId);
+        return Results.Ok(new
+        {
+            Kind = "highlights",
+            game.MatchId, game.GameVersion, game.DurationSec,
+            ReplayUrl = $"/api/a/{acct.UrlSegment}/matches/{game.MatchId}/replay",
+            MyName = myName,
+            MyChampion = myChampion,
+            Windows = windows,
+        });
+    }
+
     return Results.NoContent();
 });
 
@@ -1128,6 +1191,16 @@ render.MapPut("/render/{matchId}/full", async (string matchId, HttpRequest reque
     return await StoreUploadAsync(request, target, quota, quota.MaxRenderBytes, ct);
 });
 
+render.MapPut("/render/{matchId}/highlights/chunk", async (string matchId, long offset, HttpRequest request, HighlightsService highlights, UploadQuota quota, LeagueDbContext db, CancellationToken ct) =>
+{
+    if (highlights.VideoTargetPath(matchId) is not { } target) return Results.NotFound();
+    if (!await db.Matches.AsNoTracking().AnyAsync(m => m.Id == matchId, ct)) return Results.NotFound();
+    return await AppendChunkAsync(request, target + ".part", offset, quota, quota.MaxRenderBytes, ct);
+});
+
+render.MapPost("/render/{matchId}/highlights/commit", (string matchId, long size, HighlightsService highlights) =>
+    CommitChunks(highlights.VideoTargetPath(matchId), size));
+
 render.MapPut("/render/{matchId}/clips/{index:int}", async (string matchId, int index, HttpRequest request, ClipService clips, UploadQuota quota, CancellationToken ct) =>
 {
     var plan = await clips.LoadPlanAsync(matchId, ct);
@@ -1137,9 +1210,10 @@ render.MapPut("/render/{matchId}/clips/{index:int}", async (string matchId, int 
     return await StoreUploadAsync(request, clips.ClipTargetPath(matchId, index), quota, quota.MaxClipBytes, ct);
 });
 
-render.MapPost("/render/{matchId}/complete", (string matchId, RenderLeaseService leases, ClipService clips, FullGameService full, string kind = "clips") =>
+render.MapPost("/render/{matchId}/complete", (string matchId, RenderLeaseService leases, ClipService clips, FullGameService full, HighlightsService highlights, string kind = "clips") =>
 {
     if (kind is "full") full.CompleteRequest(matchId);
+    else if (kind is "highlights") highlights.Complete(matchId);
     else clips.ClearFailed(matchId);
     leases.Release($"{kind}:{matchId}");
     return Results.Ok();
@@ -1156,12 +1230,13 @@ render.MapPost("/render/{matchId}/unrenderable", async (string matchId, Dictiona
     return Results.Ok();
 });
 
-render.MapPost("/render/{matchId}/fail", async (string matchId, HttpRequest request, RenderLeaseService leases, ClipService clips, FullGameService full, string kind = "clips", CancellationToken ct = default) =>
+render.MapPost("/render/{matchId}/fail", async (string matchId, HttpRequest request, RenderLeaseService leases, ClipService clips, FullGameService full, HighlightsService highlights, string kind = "clips", CancellationToken ct = default) =>
 {
     using var reader = new StreamReader(request.Body);
     var error = await reader.ReadToEndAsync(ct);
     error = error is { Length: > 0 } ? error.Trim() : "unknown";
     if (kind is "full") full.MarkFailed(matchId, error);
+    else if (kind is "highlights") highlights.MarkFailed(matchId, error);
     else await clips.MarkFailedAsync(matchId, error, ct);
     leases.Release($"{kind}:{matchId}");
     return Results.Ok();
@@ -1203,14 +1278,15 @@ render.MapPost("/matches/{id}/replay/unavailable", async (string id, HttpRequest
 
 // Re-queues the match: clears the failed marker AND deletes any existing
 // clips, so both failed and badly-rendered matches get picked up again.
-owner.MapPost("/render/{matchId}/dismiss", (string matchId, ClipService clips, FullGameService full, string kind = "clips") =>
-    (kind is "full" ? full.Dismiss(matchId) : clips.Dismiss(matchId)) ? Results.Ok() : Results.NotFound());
+owner.MapPost("/render/{matchId}/dismiss", (string matchId, ClipService clips, FullGameService full, HighlightsService highlights, string kind = "clips") =>
+    (kind is "full" ? full.Dismiss(matchId) : kind is "highlights" ? highlights.Dismiss(matchId) : clips.Dismiss(matchId)) ? Results.Ok() : Results.NotFound());
 
 // keep=true: lift the failure and let render/next fill in the windows that
 // never landed (a job that died mid-way); default re-renders the lot.
-owner.MapPost("/render/{matchId}/retry", (string matchId, ClipService clips, FullGameService full, string kind = "clips", bool keep = false) =>
+owner.MapPost("/render/{matchId}/retry", (string matchId, ClipService clips, FullGameService full, HighlightsService highlights, string kind = "clips", bool keep = false) =>
 {
     if (kind is "full") full.Request(matchId);
+    else if (kind is "highlights") highlights.Request(matchId, redo: !keep);
     else
     {
         clips.ClearFailed(matchId);
