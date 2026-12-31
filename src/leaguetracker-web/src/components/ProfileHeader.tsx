@@ -41,7 +41,7 @@ export default function ProfileHeader({ status, stats, lpGames }: {
   const avatar = mostPlayed ? icons(mostPlayed) : null
   const soloDelta = stats?.lpDeltas.find(d => d.queue === 'Solo/Duo')
   const recentForm = lpGames
-    .filter(g => g.queueName.includes('Solo'))
+    .filter(g => g.queueName.includes('Solo') && !g.isRemake)
     .slice(0, 10)
     .map(g => g.win)
     .reverse()

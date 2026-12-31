@@ -2183,3 +2183,16 @@ booked as a loss with LP mitigated (counter +1, LP 96 unchanged), so it
 now carries 0. The two losses after it shared 96 -> 53 (-43); split as
 Viktor EUW1_8050603196 -21 and Ahri EUW1_8050650143 -22. The split is an
 estimate (that night's losses were -20/-21); the total is exact.
+
+## 2026-12-31 — No remake counts as a win or a loss
+
+Supersedes the tally half of 25 Nov. The form dots and the LP chart's daily
+W-L read `/lp/per-game`, which did not mark remakes, so a 1.4 min Viktor
+remake showed as a win. The owner's call is that no remake is a result, the
+ones Riot books included: `remakeCounted` is gone, and every remake reads as
+"Remake" and stays out of form, daily tallies and "last N" windows.
+
+LP is untouched. A booked remake still shows "LP mitigated", and a leaver
+penalty still counts in the day's net LP. The poller still snapshots after
+remakes. The rank ring and the Season record stay Riot's own counter, so
+they include remakes Riot booked and keep matching the client.

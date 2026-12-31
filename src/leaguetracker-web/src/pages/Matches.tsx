@@ -40,9 +40,8 @@ function Companion({ name, role }: { name: string; role: string | null }) {
 function Row({ m, reviews }: { m: MatchSummary; reviews: ReviewVerdicts }) {
   const navigate = useNavigate()
   const csPerMin = m.durationMin > 0 ? (m.cs / m.durationMin).toFixed(1) : '—'
-  // A remake Riot booked as a result (remakeCounted) reads as that result,
-  // tagged "remake"; an unbooked remake stays a muted non-game.
-  const voided = m.isRemake && !m.remakeCounted
+  // A remake is never a win or a loss, even when Riot booked it as one.
+  const voided = m.isRemake
   const result = voided ? 'Remake' : m.win ? 'Victory' : 'Defeat'
   // The contest verdict is the headline; the game's result demotes to the
   // muted sub-line - visible (never hidden), just no longer the verdict.
@@ -66,7 +65,7 @@ function Row({ m, reviews }: { m: MatchSummary; reviews: ReviewVerdicts }) {
         ) : (
           <>
             <span className={`mr-result ${voided ? 'mut' : m.win ? 'win' : 'loss'}`}>{result}</span>
-            <span className="sub">{m.remakeCounted && <>remake · </>}<RelTime date={m.gameEndUtc} /></span>
+            <span className="sub"><RelTime date={m.gameEndUtc} /></span>
           </>
         )}
         <span className="sub">{shortQueue(m.queueName)} · {m.durationMin.toFixed(0)}m · {m.patch}</span>
@@ -129,7 +128,7 @@ function Row({ m, reviews }: { m: MatchSummary; reviews: ReviewVerdicts }) {
         )}
       </div>
 
-      {m.lpChange !== null ? <LpChip change={m.lpChange} mitigated={m.remakeCounted} /> : <span />}
+      {m.lpChange !== null ? <LpChip change={m.lpChange} mitigated={m.isRemake} /> : <span />}
 
       <div className="mr-links" onClick={e => e.stopPropagation()}>
         {m.hasReplay && (
@@ -282,9 +281,8 @@ export default function Matches() {
 
       <div className="match-rows">
         {groups.map((g, gi) => {
-          const counts = (m: MatchSummary) => !m.isRemake || m.remakeCounted
-          const wins = g.items.filter(m => counts(m) && m.win).length
-          const losses = g.items.filter(m => counts(m) && !m.win).length
+          const wins = g.items.filter(m => !m.isRemake && m.win).length
+          const losses = g.items.filter(m => !m.isRemake && !m.win).length
           return (
             <Fragment key={g.label ?? gi}>
               {g.label && (

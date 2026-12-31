@@ -52,7 +52,7 @@ function DayTooltip({ active, payload }: TooltipProps) {
           <div className={`day-games${d.games.length > SINGLE_COLUMN_MAX ? ' cols' : ''}`}>
             {d.games.map(g => (
               <div key={g.id}>
-                {g.champion} · {g.win ? 'W' : 'L'} {g.lpChange !== null ? `${g.lpChange > 0 ? '+' : ''}${g.lpChange}` : '?'}
+                {g.champion} · {g.isRemake ? 'remake' : g.win ? 'W' : 'L'} {g.lpChange !== null ? `${g.lpChange > 0 ? '+' : ''}${g.lpChange}` : '?'}
               </div>
             ))}
           </div>
@@ -77,6 +77,9 @@ function DayTooltip({ active, payload }: TooltipProps) {
 export default function LpPerGameBars({ games, points = [] }: Props) {
   const byDay = new Map<string, LpPerGame[]>()
   for (const g of games) {
+    // A remake that moved no LP is not a game; one with a leaver penalty stays
+    // for its LP, but is never a win or a loss.
+    if (g.isRemake && !g.lpChange) continue
     const key = new Date(g.gameEndUtc).toLocaleDateString('sv')   // local YYYY-MM-DD, sorts naturally
     byDay.set(key, [...(byDay.get(key) ?? []), g])
   }
@@ -106,7 +109,9 @@ export default function LpPerGameBars({ games, points = [] }: Props) {
     .map(([date, dayGames]) => {
       const knownGames = dayGames.filter(g => g.lpChange !== null)
       const gameSum = knownGames.reduce((s, g) => s + (g.lpChange ?? 0), 0)
-      const wins = dayGames.filter(g => g.win).length
+      const results = dayGames.filter(g => !g.isRemake)
+      const wins = results.filter(g => g.win).length
+      const losses = results.length - wins
       const derived = knownGames.length < dayGames.length ? derivedNet(date) : null
       const [net, source]: [number, Source] =
         knownGames.length === dayGames.length ? [gameSum, 'games']
@@ -121,9 +126,9 @@ export default function LpPerGameBars({ games, points = [] }: Props) {
         known: knownGames.length,
         unknown: dayGames.length - knownGames.length,
         wins,
-        losses: dayGames.length - wins,
+        losses,
         games: [...dayGames].sort((a, b) => a.gameEndUtc.localeCompare(b.gameEndUtc)),
-        bar: source === 'unknown' ? (wins >= dayGames.length - wins ? UNKNOWN_STUB : -UNKNOWN_STUB) : net,
+        bar: source === 'unknown' ? (wins >= losses ? UNKNOWN_STUB : -UNKNOWN_STUB) : net,
       }
     })
   if (data.length === 0) {

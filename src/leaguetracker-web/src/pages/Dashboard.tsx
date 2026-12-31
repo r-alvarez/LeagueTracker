@@ -342,7 +342,11 @@ export default function Dashboard() {
       const cutoff = Date.now() - w.days * 86_400_000
       return queueGames.filter(g => new Date(g.gameEndUtc).getTime() >= cutoff)
     }
-    if ('lastGames' in w) return queueGames.slice(-w.lastGames)
+    if ('lastGames' in w) {
+      // Remakes don't use up a slot, matching the stats' own "last N".
+      const first = queueGames.filter(g => !g.isRemake).slice(-w.lastGames)[0]
+      return first ? queueGames.filter(g => g.gameEndUtc >= first.gameEndUtc) : queueGames
+    }
     const start = stats?.scope.seasonStartUtc
     return start ? queueGames.filter(g => g.gameEndUtc > start) : queueGames
   }, [queueGames, windowKey, stats?.scope.seasonStartUtc])

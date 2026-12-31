@@ -24,10 +24,10 @@ function RecordingRow({ recording, context, open, act }: {
   const match = context?.match
   const championIcon = championIconFor(match?.champion ?? '')
   const opponentIcon = championIconFor(match?.opponentChampion ?? '')
-  return <article className={`card recording-row${match ? match.win ? ' recording-win' : ' recording-loss' : ''}`}>
+  return <article className={`card recording-row${match && !match.isRemake ? match.win ? ' recording-win' : ' recording-loss' : ''}`}>
     <button className="recording-row-open" onClick={open} aria-label={`Review ${recording.name}`}>
       <span className="recording-row-meta">
-        <strong className={match ? match.win ? 'win' : 'loss' : ''}>{match ? match.win ? 'Victory' : 'Defeat' : 'Recorded game'}</strong>
+        <strong className={match && !match.isRemake ? match.win ? 'win' : 'loss' : ''}>{match ? match.isRemake ? 'Remake' : match.win ? 'Victory' : 'Defeat' : 'Recorded game'}</strong>
         <small>{match ? shortQueue(match.queueName) : 'Waiting for tracker'} · {Math.round(recording.durationSec / 60)}m</small>
         <small>{context?.account.label ?? recording.player ?? 'Local recording'} · {when(recording.recordedUtc)}</small>
       </span>

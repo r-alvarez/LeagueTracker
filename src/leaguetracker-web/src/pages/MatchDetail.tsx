@@ -649,9 +649,9 @@ export default function MatchDetail() {
             </span>
             <div className="mh-main">
               <div className="value" style={{ marginTop: 0 }}>
-                {m.isRemake && !m.remakeCounted
+                {m.isRemake
                   ? <span className="mut">Remake</span>
-                  : <span className={m.win ? 'win' : 'loss'}>{m.win ? 'Victory' : 'Defeat'}{m.remakeCounted && <span className="mut"> (remake)</span>}</span>} — {m.champion}
+                  : <span className={m.win ? 'win' : 'loss'}>{m.win ? 'Victory' : 'Defeat'}</span>} — {m.champion}
               </div>
               <div className="sub">
                 <span>{m.kills}/<span className="loss">{m.deaths}</span>/{m.assists}</span> · {m.cs} CS
@@ -699,7 +699,7 @@ export default function MatchDetail() {
           <div className="card tile">
             <div className="label">LP</div>
             <div className="value">
-              {m.remakeCounted && m.lpChange === 0
+              {m.isRemake && m.lpChange === 0
                 ? <span className="mut" title="Riot counted this remake as a loss but took no LP">Mitigated</span>
                 : <span className={m.lpChange >= 0 ? 'win' : 'loss'}>{m.lpChange >= 0 ? '+' : ''}{m.lpChange}</span>}
             </div>
