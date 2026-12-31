@@ -1772,7 +1772,7 @@ a.signin-cta { display: block; }
 .footage-markers { position: relative; height: 22px; }
 button.footage-marker { position: absolute; transform: translateX(-50%); padding: 0 4px; line-height: 20px; font-size: 12px; }
 button.footage-marker.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); z-index: 1; }
-.highlights-card { display: grid; gap: 10px; }
+.highlights-card { display: grid; gap: 10px; margin-bottom: 14px; }
 .highlights-card .footage-video { max-height: 640px; object-fit: contain; }
 .highlights-card h2 { margin: 0; }
 .highlights { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }

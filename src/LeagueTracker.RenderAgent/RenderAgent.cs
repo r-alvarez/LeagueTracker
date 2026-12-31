@@ -342,12 +342,34 @@ public sealed class RenderAgent(AgentConfig config)
         var answered = false;
         foreach (var tracker in _trackers)
         {
-            RenderJob? job;
+            if (await ClaimAsync(tracker, "clips,full") is { } job) return await ProcessJobAsync(tracker, job, ct);
+        }
+
+        // Highlights run to hours when several people play, and going account
+        // by account left the last one waiting behind everyone else's week:
+        // whoever's game is newest goes next.
+        var waiting = new List<(TrackerClient Tracker, DateTime NewestGame)>();
+        foreach (var tracker in _trackers)
+        {
+            if (await tracker.NewestPendingHighlightsAsync(ct) is { } newest) waiting.Add((tracker, newest));
+        }
+        foreach (var (tracker, _) in waiting.OrderByDescending(w => w.NewestGame))
+        {
+            if (await ClaimAsync(tracker, "clips,full,highlights") is { } job) return await ProcessJobAsync(tracker, job, ct);
+        }
+
+        if (answered) await MaybeCloseIdleClientAsync(ct);
+        return false;
+
+        async Task<RenderJob?> ClaimAsync(TrackerClient tracker, string kinds)
+        {
             try
             {
-                job = await tracker.ClaimNextAsync(ct);
+                var job = await tracker.ClaimNextAsync(kinds, ct);
                 _reportedClaimFailures.Remove(tracker.Name);
                 answered = true;
+                if (job is not null) _queueEmptySince = null;
+                return job;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -362,16 +384,9 @@ public sealed class RenderAgent(AgentConfig config)
                 {
                     Log.Warn($"Claiming from {tracker.Name} failed: {ex.Message} (not repeated until it recovers)");
                 }
-                continue;
-            }
-            if (job is not null)
-            {
-                _queueEmptySince = null;
-                return await ProcessJobAsync(tracker, job, ct);
+                return null;
             }
         }
-        if (answered) await MaybeCloseIdleClientAsync(ct);
-        return false;
     }
 
     /// Riot stopped handing replays to the tracker (403 since 2026-10-24),

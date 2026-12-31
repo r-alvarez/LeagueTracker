@@ -204,9 +204,9 @@ public sealed class TrackerClient
         }
     }
 
-    public async Task<RenderJob?> ClaimNextAsync(CancellationToken ct)
+    public async Task<RenderJob?> ClaimNextAsync(string kinds, CancellationToken ct)
     {
-        using var resp = await _http.PostAsync($"{Api}/render/next?agent={Uri.EscapeDataString(_agentName)}&kinds=clips,full,highlights", null, ct);
+        using var resp = await _http.PostAsync($"{Api}/render/next?agent={Uri.EscapeDataString(_agentName)}&kinds={kinds}", null, ct);
         if (resp.StatusCode == HttpStatusCode.NoContent) return null;
         resp.EnsureSuccessStatusCode();
         if (!IsJson(resp))
@@ -254,6 +254,31 @@ public sealed class TrackerClient
         {
             return 0;
         }
+    }
+
+    /// When the newest game waiting for highlights here ended. Null = none, or
+    /// a tracker that can't say.
+    public async Task<DateTime?> NewestPendingHighlightsAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var resp = await _http.GetAsync($"{Api}/render/queue", ct);
+            if (!resp.IsSuccessStatusCode || !IsJson(resp)) return null;
+            return NewestPendingHighlights(await resp.Content.ReadAsStringAsync(ct));
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
+    internal static DateTime? NewestPendingHighlights(string queueJson)
+    {
+        using var doc = JsonDocument.Parse(queueJson);
+        return doc.RootElement.EnumerateArray()
+            .Where(row => row.GetProperty("kind").GetString() is "highlights" && row.GetProperty("status").GetString() is "pending")
+            .Select(row => (DateTime?)row.GetProperty("gameEndUtc").GetDateTime())
+            .Max();
     }
 
     public sealed record WantedReplay(string MatchId, int QueueId, DateTime GameEndUtc);

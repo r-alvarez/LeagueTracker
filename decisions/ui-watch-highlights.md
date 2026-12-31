@@ -29,6 +29,9 @@ default, and the recording button above stays.
   page leads with it; Download is there so it can go on a channel by hand.
 - Automatic for games finished in the last 7 days, every account; older ones
   with a replay on request. Claimed after clips and full renders.
+- Across accounts the newest game goes first (31 Dec, same day): account by
+  account put Ben's fifteen behind everyone else's week. The agent orders them,
+  since each account's queue only knows its own games.
 - Only offered to an agent that sends `kinds=...highlights`: an older one
   would upload the windows as clips over the real ones.
 - Uploaded in 32 MB pieces. One PUT per file is what the proxy cuts off after
