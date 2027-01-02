@@ -47,7 +47,7 @@ export default function StopLossBanner() {
         </span>
       )}
       <span style={{ marginLeft: 'auto', fontWeight: 650 }}>
-        {stop ? 'The math says stop for today.' : 'One more loss and the math says stop.'}
+        {stop ? 'The math says end this session.' : 'One more loss and the math says stop.'}
       </span>
     </div>
   )

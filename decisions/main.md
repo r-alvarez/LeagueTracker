@@ -487,8 +487,8 @@ the winrate of the NEXT game after N straight same-session losses
 (sessions chain games ending <3h apart; buckets 0/1/2/3+), plus the
 current tail streak. A global banner appears only while a losing session
 is live (2+ straight losses, last game <3h ago): amber at 2 ("one more
-loss and the math says stop"), red at 3+ ("the math says stop for
-today"), always citing the measured next-game winrate vs fresh. No LP
+loss and the math says stop"), red at 3+ ("the math says end this
+session"), always citing the measured next-game winrate vs fresh. No LP
 involved, so it works on hide-LP instances and needs no attribution;
 evidence is suppressed below 5 bucket games. Generic break-reminders were
 rejected - the banner only says what the player's own record supports.
